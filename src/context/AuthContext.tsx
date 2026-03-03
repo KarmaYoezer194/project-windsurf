@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { User, UserRole } from '@/types';
+import { authApi } from '@/lib/api';
 
 interface AuthContextType {
   user: User | null;
@@ -9,80 +10,50 @@ interface AuthContextType {
   register: (name: string, email: string, password: string, role: UserRole) => Promise<void>;
   logout: () => void;
   completeWalkthrough: () => void;
+  setUser: React.Dispatch<React.SetStateAction<User | null>>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Mock users for demo
-const mockUsers: Record<string, User & { password: string }> = {
-  'worker@demo.com': {
-    id: '1',
-    name: 'John Worker',
-    email: 'worker@demo.com',
-    password: 'demo123',
-    role: 'worker',
-    skills: ['Carpentry', 'Painting', 'Plumbing'],
-    rating: 4.8,
-    createdAt: new Date(),
-  },
-  'provider@demo.com': {
-    id: '2',
-    name: 'Sarah Provider',
-    email: 'provider@demo.com',
-    password: 'demo123',
-    role: 'provider',
-    rating: 4.9,
-    createdAt: new Date(),
-  },
-  'admin@demo.com': {
-    id: '3',
-    name: 'Admin User',
-    email: 'admin@demo.com',
-    password: 'admin123',
-    role: 'admin',
-    createdAt: new Date(),
-  },
-};
+// helper to persist token & user
+function setSession(token: string, user: User) {
+  localStorage.setItem('token', token);
+  // optionally set expiry or something
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isFirstTime, setIsFirstTime] = useState(true);
 
-  const login = useCallback(async (email: string, password: string) => {
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 800));
-    
-    const foundUser = mockUsers[email.toLowerCase()];
-    if (foundUser && foundUser.password === password) {
-      const { password: _, ...userWithoutPassword } = foundUser;
-      setUser(userWithoutPassword);
-      setIsFirstTime(true);
-    } else {
-      throw new Error('Invalid email or password');
+  // when component mounts try to restore session
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      // fetch current user from backend
+      authApi.me()
+        .then(u => setUser(u))
+        .catch(() => {
+          localStorage.removeItem('token');
+        });
     }
   }, []);
 
+  const login = useCallback(async (email: string, password: string) => {
+    const data = await authApi.login(email, password);
+    setSession(data.token, data.user);
+    setUser(data.user);
+    setIsFirstTime(true);
+  }, []);
+
   const register = useCallback(async (name: string, email: string, password: string, role: UserRole) => {
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 800));
-    
-    if (mockUsers[email.toLowerCase()]) {
-      throw new Error('Email already exists');
-    }
-
-    const newUser: User = {
-      id: Date.now().toString(),
-      name,
-      email,
-      role,
-      createdAt: new Date(),
-    };
-
-    setUser(newUser);
+    const data = await authApi.register(name, email, password, role);
+    setSession(data.token, data.user);
+    setUser(data.user);
     setIsFirstTime(true);
   }, []);
 
   const logout = useCallback(() => {
+    localStorage.removeItem('token');
     setUser(null);
     setIsFirstTime(true);
   }, []);
@@ -101,6 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         register,
         logout,
         completeWalkthrough,
+        setUser,
       }}
     >
       {children}

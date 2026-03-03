@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { Job, Application, Payment } from '@/types';
-import { mockJobs, mockApplications, mockPayments } from '@/data/mockData';
-import { supabase } from '@/integrations/supabase/client';
+import { jobApi, applicationApi, paymentApi } from '@/lib/api';
 
 interface JobContextType {
   jobs: Job[];
@@ -20,43 +19,21 @@ interface JobContextType {
 const JobContext = createContext<JobContextType | undefined>(undefined);
 
 export function JobProvider({ children }: { children: React.ReactNode }) {
-  const [jobs, setJobs] = useState<Job[]>(mockJobs);
-  const [applications, setApplications] = useState<Application[]>(mockApplications);
-  const [payments, setPayments] = useState<Payment[]>(mockPayments);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Fetch data from database on mount
   useEffect(() => {
     const fetchData = async () => {
       try {
-        // Fetch jobs
-        const { data: jobsData, error: jobsError } = await supabase
-          .from('jobs')
-          .select('*');
-        if (jobsError) throw jobsError;
-        if (jobsData) {
-          setJobs(jobsData as Job[]);
-        }
-
-        // Fetch applications
-        const { data: appsData, error: appsError } = await supabase
-          .from('applications')
-          .select('*');
-        if (appsError) throw appsError;
-        if (appsData) {
-          setApplications(appsData as Application[]);
-        }
-
-        // Fetch payments
-        const { data: paymentsData, error: paymentsError } = await supabase
-          .from('payments')
-          .select('*');
-        if (paymentsError) throw paymentsError;
-        if (paymentsData) {
-          setPayments(paymentsData as Payment[]);
-        }
+        const jobsData = await jobApi.list();
+        setJobs(jobsData || []);
+        // we intentionally do not pre‑load applications/payments because those
+        // are normally fetched on demand (e.g. when viewing a job or worker)
       } catch (error) {
-        console.error('Error fetching data:', error);
+        console.error('Error fetching jobs:', error);
       } finally {
         setLoading(false);
       }
@@ -67,15 +44,8 @@ export function JobProvider({ children }: { children: React.ReactNode }) {
 
   const addJob = useCallback(async (jobData: Omit<Job, 'id' | 'createdAt'>) => {
     try {
-      const { data, error } = await supabase
-        .from('jobs')
-        .insert([jobData])
-        .select();
-      
-      if (error) throw error;
-      if (data) {
-        setJobs(prev => [data[0] as Job, ...prev]);
-      }
+      const job = await jobApi.create(jobData);
+      setJobs(prev => [job, ...prev]);
     } catch (error) {
       console.error('Error adding job:', error);
     }
@@ -83,16 +53,8 @@ export function JobProvider({ children }: { children: React.ReactNode }) {
 
   const updateJob = useCallback(async (jobId: string, updates: Partial<Job>) => {
     try {
-      const { error } = await supabase
-        .from('jobs')
-        .update(updates)
-        .eq('id', jobId);
-      
-      if (error) throw error;
-      
-      setJobs(prev => prev.map(job => 
-        job.id === jobId ? { ...job, ...updates } : job
-      ));
+      const job = await jobApi.update(jobId, updates);
+      setJobs(prev => prev.map(j => (j.id === jobId ? job : j)));
     } catch (error) {
       console.error('Error updating job:', error);
     }
@@ -100,15 +62,8 @@ export function JobProvider({ children }: { children: React.ReactNode }) {
 
   const applyToJob = useCallback(async (applicationData: Omit<Application, 'id' | 'appliedAt'>) => {
     try {
-      const { data, error } = await supabase
-        .from('applications')
-        .insert([applicationData])
-        .select();
-      
-      if (error) throw error;
-      if (data) {
-        setApplications(prev => [data[0] as Application, ...prev]);
-      }
+      const app = await applicationApi.create(applicationData);
+      setApplications(prev => [app, ...prev]);
     } catch (error) {
       console.error('Error applying to job:', error);
     }
@@ -116,25 +71,21 @@ export function JobProvider({ children }: { children: React.ReactNode }) {
 
   const updateApplication = useCallback(async (applicationId: string, status: 'pending' | 'accepted' | 'rejected') => {
     try {
-      const { error } = await supabase
-        .from('applications')
-        .update({ status })
-        .eq('id', applicationId);
-      
-      if (error) throw error;
+      const updated = await applicationApi.updateStatus(applicationId, status);
 
-      setApplications(prev => prev.map(app => 
+      setApplications(prev => prev.map(app =>
         app.id === applicationId ? { ...app, status } : app
       ));
 
-      // If application is accepted, update job status and assign worker
-      const application = applications.find(app => app.id === applicationId);
-      if (application && status === 'accepted') {
-        await updateJob(application.jobId, { 
-          status: 'in-progress', 
-          workerId: application.workerId, 
-          workerName: application.workerName 
-        });
+      if (status === 'accepted') {
+        const application = applications.find(app => app.id === applicationId);
+        if (application) {
+          await updateJob(application.jobId, {
+            status: 'in-progress',
+            workerId: application.workerId,
+            workerName: application.workerName
+          });
+        }
       }
     } catch (error) {
       console.error('Error updating application:', error);

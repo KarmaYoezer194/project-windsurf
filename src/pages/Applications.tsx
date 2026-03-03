@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { RatingStars } from '@/components/ui/rating-stars';
 import { RatingModal } from '@/components/rating/RatingModal';
-import { mockApplications, mockJobs } from '@/data/mockData';
+import { applicationApi, jobApi } from '@/lib/api';
+import { Application, Job } from '@/types';
 import { useToast } from '@/hooks/use-toast';
 import {
   FileText,
@@ -19,11 +20,16 @@ import {
   DollarSign,
   Star,
   User,
+  Loader2,
 } from 'lucide-react';
 
 export default function Applications() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [processing, setProcessing] = useState<string | null>(null);
   const [ratingModal, setRatingModal] = useState<{
     open: boolean;
     workerName: string;
@@ -35,10 +41,43 @@ export default function Applications() {
   const isWorker = user?.role === 'worker';
   const isProvider = user?.role === 'provider';
 
-  // Get applications based on role
-  const applications = isWorker
-    ? mockApplications.filter((a) => a.workerId === user?.id)
-    : mockApplications;
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        if (!user?.id) return;
+
+        // Fetch applications based on role
+        let apps: Application[] = [];
+        if (isWorker) {
+          apps = await applicationApi.byWorker(user.id);
+        } else {
+          // For providers, we need to fetch all applications and filter by their jobs
+          // For now, fetch all jobs by provider and then applications for each job
+          const providerJobs = await jobApi.provider(user.id);
+          setJobs(providerJobs);
+          
+          // Fetch applications for each job
+          const allApps: Application[] = [];
+          for (const job of providerJobs) {
+            const jobApps = await applicationApi.byJob(job.id);
+            allApps.push(...jobApps);
+          }
+          apps = allApps;
+        }
+        setApplications(apps);
+      } catch (error: any) {
+        toast({
+          title: 'Error',
+          description: error.message || 'Failed to load applications',
+          variant: 'destructive',
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, [user?.id, isWorker]);
 
   const statusConfig = {
     pending: {
@@ -61,18 +100,54 @@ export default function Applications() {
     },
   };
 
-  const handleAccept = (applicationId: string) => {
-    toast({
-      title: 'Application Accepted',
-      description: 'The worker has been notified.',
-    });
+  const handleAccept = async (applicationId: string) => {
+    setProcessing(applicationId);
+    try {
+      await applicationApi.updateStatus(applicationId, 'accepted');
+      
+      // Update local state
+      setApplications(prev => prev.map(app => 
+        app.id === applicationId ? { ...app, status: 'accepted' } : app
+      ));
+      
+      toast({
+        title: 'Application Accepted',
+        description: 'The worker has been notified.',
+      });
+    } catch (error: any) {
+      toast({
+        title: 'Error',
+        description: error.message || 'Failed to accept application',
+        variant: 'destructive',
+      });
+    } finally {
+      setProcessing(null);
+    }
   };
 
-  const handleReject = (applicationId: string) => {
-    toast({
-      title: 'Application Rejected',
-      description: 'The worker has been notified.',
-    });
+  const handleReject = async (applicationId: string) => {
+    setProcessing(applicationId);
+    try {
+      await applicationApi.updateStatus(applicationId, 'rejected');
+      
+      // Update local state
+      setApplications(prev => prev.map(app => 
+        app.id === applicationId ? { ...app, status: 'rejected' } : app
+      ));
+      
+      toast({
+        title: 'Application Rejected',
+        description: 'The worker has been notified.',
+      });
+    } catch (error: any) {
+      toast({
+        title: 'Error',
+        description: error.message || 'Failed to reject application',
+        variant: 'destructive',
+      });
+    } finally {
+      setProcessing(null);
+    }
   };
 
   const handleRatingSubmit = (rating: number, comment: string) => {
@@ -82,6 +157,16 @@ export default function Applications() {
     });
     setRatingModal(null);
   };
+
+  if (loading) {
+    return (
+      <DashboardLayout>
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="h-8 w-8 animate-spin" />
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   return (
     <DashboardLayout>
@@ -159,7 +244,7 @@ export default function Applications() {
             {applications.length > 0 ? (
               <div className="space-y-4">
                 {applications.map((application) => {
-                  const job = mockJobs.find((j) => j.id === application.jobId);
+                  const job = jobs.find((j) => j.id === application.jobId);
                   const status = statusConfig[application.status];
                   const StatusIcon = status.icon;
 
@@ -204,7 +289,7 @@ export default function Applications() {
                           <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
                             <div className="flex items-center gap-1.5">
                               <Calendar className="h-4 w-4" />
-                              Applied: {application.appliedAt.toLocaleDateString()}
+                              Applied: {new Date(application.appliedAt).toLocaleDateString()}
                             </div>
                             {job && (
                               <div className="flex items-center gap-1.5">
@@ -238,18 +323,20 @@ export default function Applications() {
                               <Button
                                 size="sm"
                                 onClick={() => handleAccept(application.id)}
+                                disabled={processing === application.id}
                                 className="bg-success hover:bg-success/90"
                               >
                                 <CheckCircle className="h-4 w-4 mr-1.5" />
-                                Accept
+                                {processing === application.id ? 'Processing...' : 'Accept'}
                               </Button>
                               <Button
                                 variant="destructive"
                                 size="sm"
                                 onClick={() => handleReject(application.id)}
+                                disabled={processing === application.id}
                               >
                                 <XCircle className="h-4 w-4 mr-1.5" />
-                                Reject
+                                {processing === application.id ? 'Processing...' : 'Reject'}
                               </Button>
                             </>
                           )}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
@@ -7,7 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { RatingStars } from '@/components/ui/rating-stars';
 import { RatingModal } from '@/components/rating/RatingModal';
-import { mockJobs, mockApplications } from '@/data/mockData';
+import { jobApi, applicationApi } from '@/lib/api';
+import { Job, Application } from '@/types';
 import { useToast } from '@/hooks/use-toast';
 import {
   ArrowLeft,
@@ -24,6 +25,7 @@ import {
   Eye,
   EyeOff,
   Trash2,
+  Loader2,
 } from 'lucide-react';
 
 export default function JobDetail() {
@@ -32,13 +34,53 @@ export default function JobDetail() {
   const navigate = useNavigate();
   const { toast } = useToast();
   
+  const [job, setJob] = useState<Job | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [applying, setApplying] = useState(false);
   const [showRatingModal, setShowRatingModal] = useState(false);
   const [hasRated, setHasRated] = useState(false);
 
-  const job = mockJobs.find((j) => j.id === id);
-  const hasApplied = mockApplications.some(
-    (a) => a.jobId === id && a.workerId === user?.id
+  useEffect(() => {
+    if (!id) return;
+    
+    const fetchData = async () => {
+      try {
+        const jobData = await jobApi.get(id);
+        setJob(jobData);
+        
+        // Check if user has already applied
+        if (user?.id) {
+          const apps = await applicationApi.byJob(id);
+          setApplications(apps);
+        }
+      } catch (error: any) {
+        toast({
+          title: 'Error',
+          description: error.message || 'Failed to load job details',
+          variant: 'destructive',
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, [id, user?.id]);
+
+  const hasApplied = applications.some(
+    (a) => a.workerId === user?.id
   );
+
+  if (loading) {
+    return (
+      <DashboardLayout>
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="h-8 w-8 animate-spin" />
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   if (!job) {
     return (
@@ -66,11 +108,34 @@ export default function JobDetail() {
   const status = statusConfig[job.status];
   const StatusIcon = status.icon;
 
-  const handleApply = () => {
-    toast({
-      title: 'Application Submitted!',
-      description: 'The job provider will review your application.',
-    });
+  const handleApply = async () => {
+    if (!user?.id || !id) return;
+    
+    setApplying(true);
+    try {
+      await applicationApi.create({
+        jobId: id,
+        workerId: user.id,
+        status: 'pending'
+      });
+      
+      // Refresh applications
+      const apps = await applicationApi.byJob(id);
+      setApplications(apps);
+      
+      toast({
+        title: 'Application Submitted!',
+        description: 'The job provider will review your application.',
+      });
+    } catch (error: any) {
+      toast({
+        title: 'Error',
+        description: error.message || 'Failed to submit application.',
+        variant: 'destructive',
+      });
+    } finally {
+      setApplying(false);
+    }
   };
 
   const handleRatingSubmit = (rating: number, comment: string) => {
@@ -177,7 +242,7 @@ export default function JobDetail() {
             </div>
             <div className="flex items-center gap-1.5">
               <Clock className="h-4 w-4" />
-              <span>Posted: {job.createdAt.toLocaleDateString()}</span>
+              <span>Posted: {new Date(job.createdAt).toLocaleDateString()}</span>
             </div>
           </div>
         </div>
@@ -213,10 +278,10 @@ export default function JobDetail() {
                     <Button
                       size="lg"
                       onClick={handleApply}
-                      disabled={hasApplied}
+                      disabled={hasApplied || applying}
                       className="w-full sm:w-auto"
                     >
-                      {hasApplied ? 'Already Applied' : 'Apply Now'}
+                      {applying ? 'Applying...' : hasApplied ? 'Already Applied' : 'Apply Now'}
                     </Button>
                   </div>
                 </CardContent>

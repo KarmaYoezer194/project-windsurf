@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { RatingStars } from '@/components/ui/rating-stars';
 import { useToast } from '@/hooks/use-toast';
-import { mockUsers } from '@/data/mockData';
+import { userApi } from '@/lib/api';
 import {
   User,
   Mail,
@@ -22,19 +22,16 @@ import {
 } from 'lucide-react';
 
 export default function Profile() {
-  const { user } = useAuth();
+  const { user, setUser } = useAuth();
   const { toast } = useToast();
-
-  // Find mock user data for additional fields
-  const mockUser = mockUsers.find((u) => u.email === user?.email);
 
   const [formData, setFormData] = useState({
     name: user?.name || '',
     email: user?.email || '',
-    phone: mockUser?.phone || '',
-    location: mockUser?.location || '',
-    bio: mockUser?.bio || '',
-    skills: mockUser?.skills || [],
+    phone: user?.phone || '',
+    location: user?.location || '',
+    bio: user?.bio || '',
+    skills: user?.skills || [],
   });
 
   const [newSkill, setNewSkill] = useState('');
@@ -65,14 +62,44 @@ export default function Profile() {
   };
 
   const handleSave = async () => {
+    if (!user?.id) {
+      toast({
+        title: 'Error',
+        description: 'User not found. Please log in again.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
     setIsSaving(true);
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    setIsSaving(false);
-    setIsEditing(false);
-    toast({
-      title: 'Profile Updated',
-      description: 'Your profile has been saved successfully.',
-    });
+    try {
+      const updates = {
+        name: formData.name,
+        phone: formData.phone,
+        location: formData.location,
+        bio: formData.bio,
+        skills: formData.skills,
+      };
+
+      const updatedUser = await userApi.update(user.id, updates);
+      
+      // Update the user in auth context
+      setUser({ ...user, ...updatedUser });
+      
+      setIsEditing(false);
+      toast({
+        title: 'Profile Updated',
+        description: 'Your profile has been saved successfully.',
+      });
+    } catch (error: any) {
+      toast({
+        title: 'Error',
+        description: error.message || 'Failed to update profile.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const isWorker = user?.role === 'worker';
@@ -122,11 +149,11 @@ export default function Profile() {
                 <p className="text-muted-foreground capitalize">{user?.role}</p>
                 
                 {/* Reputation */}
-                {mockUser?.rating && (
+                {user?.rating !== undefined && user?.rating > 0 && (
                   <div className="mt-3">
                     <RatingStars
-                      rating={mockUser.rating}
-                      totalRatings={mockUser.totalRatings}
+                      rating={user.rating}
+                      totalRatings={user.totalRatings || 0}
                       size="md"
                     />
                   </div>
@@ -137,10 +164,10 @@ export default function Profile() {
               <div className="text-center sm:text-right">
                 <p className="text-sm text-muted-foreground">Member since</p>
                 <p className="font-medium text-foreground">
-                  {mockUser?.createdAt?.toLocaleDateString('en-US', {
+                  {user?.createdAt ? new Date(user.createdAt).toLocaleDateString('en-US', {
                     month: 'long',
                     year: 'numeric',
-                  })}
+                  }) : 'Unknown'}
                 </p>
               </div>
             </div>
